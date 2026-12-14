@@ -1,3 +1,7 @@
 tool/bin/
 tool/obj/
 사진/
+book/bin/
+book/obj/
+book/cache/
+책/
