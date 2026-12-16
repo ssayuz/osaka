@@ -33,6 +33,8 @@ const float Top = 20, Bottom = 20, Side = 18; // 재단선 기준 (부크크: 12
 var PageA5 = new PageSize(TrimW + 2 * Bleed, TrimH + 2 * Bleed, Unit.Millimetre);
 const string Ink = "#222222", Gray = "#8A8A8A", Rule = "#CFCFCF";
 const string Font = "Noto Serif KR";
+// 부크크 해상도 기준: 사진을 300dpi 아래로 줄이지 않고, 압축도 최고 화질로
+var HiRes = new DocumentSettings { ImageRasterDpi = 320, ImageCompressionQuality = ImageCompressionQuality.Best };
 
 // ── 표지: dotnet run -- --cover ──
 // 부크크 날개 있는 A5 표지: 뒷날개 100 | 뒷표지 148 | 책등 SPINE | 앞표지 148 | 앞날개 100, 사방 재단 여유 3mm
@@ -41,7 +43,8 @@ if (args.Contains("--cover"))
     float spine = float.Parse(Environment.GetEnvironmentVariable("OSAKA_SPINE") ?? "18.1", System.Globalization.CultureInfo.InvariantCulture);
     const float Flap = 100;
     float fullW = Bleed + Flap + TrimW + spine + TrimW + Flap + Bleed, fullH = TrimH + 2 * Bleed;
-    float photoW = TrimW + spine + TrimW;                // 뒷표지~앞표지
+    const float Over = 3;                                 // 부크크: 사진을 날개 쪽으로 3mm 넘긴다
+    float photoW = Over + TrimW + spine + TrimW + Over;   // 뒷표지~앞표지 + 양쪽 날개 3mm
     const string Deep = "#23463F", Paper = "#F4F1EA", Dark = "#1D2B33";
 
     // 오사카성 파노라마를 뒷표지·책등·앞표지 비율로 자른다 (천수각이 앞표지 오른쪽에 오도록)
@@ -52,11 +55,16 @@ if (args.Contains("--cover"))
         img.Mutate(x => x.AutoOrient());
         int cropW = (int)Math.Round(img.Height * photoW / fullH);
         int castleX = (int)(img.Width * 0.878);                 // 천수각 중심
-        float frontRel = (TrimW + spine + TrimW * 0.64f) / photoW; // 앞표지 64% 지점
+        float frontRel = (Over + TrimW + spine + TrimW * 0.64f) / photoW; // 앞표지 64% 지점
         int x0 = Math.Clamp((int)(castleX - frontRel * cropW), 0, img.Width - cropW);
         img.Mutate(x => x.Crop(new SixLabors.ImageSharp.Rectangle(x0, 0, cropW, img.Height)));
+        // 부크크 해상도 기준(300dpi): 원본 높이가 870px뿐이라 Lanczos로 키우고 살짝 선명하게
+        int needH = (int)Math.Ceiling(fullH / 25.4 * 300);
+        if (img.Height < needH)
+            img.Mutate(x => x.Resize(new ResizeOptions { Size = new SixLabors.ImageSharp.Size((int)Math.Round((double)img.Width * needH / img.Height), needH), Sampler = KnownResamplers.Lanczos3 })
+                             .GaussianSharpen(0.9f));
         img.Metadata.ExifProfile = null;
-        img.SaveAsJpeg(coverImg, new JpegEncoder { Quality = 92 });
+        img.SaveAsJpeg(coverImg, new JpegEncoder { Quality = 95 });
         Console.WriteLine($"파노라마 {cropW}×{img.Height}px → {photoW}×{fullH}mm ≈ {img.Height / (fullH / 25.4):0}dpi");
     }
 
@@ -72,7 +80,7 @@ if (args.Contains("--cover"))
         pg.Content().Row(row =>
         {
             // 뒷날개: 사흘의 길
-            row.ConstantItem(Bleed + Flap, Unit.Millimetre).Background(Deep)
+            row.ConstantItem(Bleed + Flap - Over, Unit.Millimetre).Background(Deep)
                 .PaddingLeft(Bleed + 14, Unit.Millimetre).PaddingRight(12, Unit.Millimetre).PaddingTop(Bleed + 26, Unit.Millimetre)
                 .Column(c =>
                 {
@@ -95,6 +103,7 @@ if (args.Contains("--cover"))
                 l.PrimaryLayer().Row(r =>
                 {
                     // 뒷표지: 하늘 쪽에 글
+                    r.ConstantItem(Over, Unit.Millimetre);
                     r.ConstantItem(TrimW, Unit.Millimetre).PaddingHorizontal(16, Unit.Millimetre).PaddingTop(Bleed + 20, Unit.Millimetre).Column(c =>
                     {
                         foreach (var line in new[] { "기록장 스무 쪽을 들고 갔다.", "한 글자도 쓰지 못하고 돌아왔다.", "쓸 시간이 없을 만큼 재미있었다.", "그게 증거다." })
@@ -119,11 +128,12 @@ if (args.Contains("--cover"))
                         c.Item().PaddingTop(4, Unit.Millimetre).Text("에세이 여행기").FontSize(10.5f);
                         c.Item().PaddingTop(2, Unit.Millimetre).Text("저자 이윤재").FontSize(10.5f);
                     });
+                    r.ConstantItem(Over, Unit.Millimetre);
                 });
             });
 
             // 앞날개: 이 책에 대하여
-            row.ConstantItem(Flap + Bleed, Unit.Millimetre).Background(Deep)
+            row.ConstantItem(Flap - Over + Bleed, Unit.Millimetre).Background(Deep)
                 .PaddingLeft(14, Unit.Millimetre).PaddingRight(Bleed + 14, Unit.Millimetre).PaddingTop(Bleed + 26, Unit.Millimetre)
                 .Column(c =>
                 {
@@ -138,7 +148,7 @@ if (args.Contains("--cover"))
         });
     }));
     var coverOut = Path.Combine(outDir, "오사카_사흘_표지_A5.pdf");
-    cover.GeneratePdf(coverOut);
+    cover.WithSettings(HiRes).GeneratePdf(coverOut);
     Console.WriteLine($"{coverOut}\n표지 {fullW}×{fullH}mm, 책등 {spine}mm");
     return;
 }
@@ -166,6 +176,7 @@ var chapters = new (string file, string opener)[]
     ("21_부록_N3단어.md", ""),
 };
 const int TargetPages = 300; // 사용자 요청: 정확히 300쪽
+const string PubDate = "2026년 12월 23일"; // 부크크: 제출일부터 2주 안의 날짜만 된다
 
 int chapNo = 0, appNo = 0;
 var parsed = chapters.Select(c =>
@@ -191,17 +202,18 @@ string Prep(string rel, bool fullBleed)
     }
     else
     {
-        img.Mutate(x => x.Resize(new ResizeOptions { Size = new SixLabors.ImageSharp.Size(1500, 1500), Mode = ResizeMode.Max }));
+        // 부크크 기준 3000픽셀: 긴 쪽을 3000픽셀로 맞춘다 (작은 사진은 키운다)
+        img.Mutate(x => x.Resize(new ResizeOptions { Size = new SixLabors.ImageSharp.Size(3000, 3000), Mode = ResizeMode.Max, Sampler = KnownResamplers.Lanczos3, PremultiplyAlpha = false }));
     }
     img.Metadata.ExifProfile = null;
-    img.SaveAsJpeg(dst, new JpegEncoder { Quality = 86 });
+    img.SaveAsJpeg(dst, new JpegEncoder { Quality = 93 });
     return dst;
 }
 
 // ── 1차: 장마다 본문 쪽수 세기 ──
 var bodyPages = parsed.Select(ch =>
 {
-    var bytes = Document.Create(d => BodyPages(d, ch, Prep, numbered: false)).GeneratePdf();
+    var bytes = Document.Create(d => BodyPages(d, ch, Prep, numbered: false)).WithSettings(HiRes).GeneratePdf();
     return PdfPageCount(bytes);
 }).ToList();
 
@@ -265,12 +277,6 @@ Document MakeDoc() => Document.Create(d =>
                     r.ConstantItem(12, Unit.Millimetre).AlignRight().Text($"{plan[i].startPage}").FontSize(appx ? 9 : 10);
                 });
             }
-            col.Item().PaddingTop(3, Unit.Millimetre).Row(r =>
-            {
-                r.ConstantItem(9, Unit.Millimetre).Text("");
-                r.RelativeItem().Text("나의 기록").FontSize(9.5f).Bold();
-                r.ConstantItem(12, Unit.Millimetre).AlignRight().Text($"{contentEnd + 1}").FontSize(9);
-            });
         });
     });
 
@@ -291,67 +297,43 @@ Document MakeDoc() => Document.Create(d =>
         }
         BodyPages(d, ch, Prep, numbered: true);
     }
-    // 정확히 300쪽: 남는 쪽은 '나의 기록' 줄 노트로 채운다 (비어 있던 기록장의 두 번째 기회)
-    int memo = TargetPages - contentEnd - 1 + fix; // 마지막 쪽은 판권
-    if (memo < 0) throw new Exception($"본문이 {p}쪽으로 {TargetPages}쪽을 넘는다");
-    for (int k = 0; k < memo; k++)
-    {
-        bool first = k == 0;
-        d.Page(pg =>
-        {
-            Setup(pg, true);
-            pg.Footer().Height(9, Unit.Millimetre).AlignBottom().AlignCenter().Text(t => t.CurrentPageNumber().FontSize(8).FontColor(Gray));
-            pg.Content().Column(col =>
-            {
-                if (first)
-                {
-                    col.Item().Text("나의 기록").FontSize(14).Bold();
-                    col.Item().PaddingTop(2, Unit.Millimetre).PaddingBottom(4, Unit.Millimetre)
-                        .Text("기록장은 비어 있었다. 다음 여행에서는 여기에 쓴다.").FontSize(8.5f).FontColor(Gray);
-                }
-                else col.Item().Height(10, Unit.Millimetre).Text("날짜 ____________   장소 ________________").FontSize(8).FontColor(Gray);
-                for (int ln = 0; ln < (first ? 16 : 18); ln++)
-                    col.Item().Height(8.5f, Unit.Millimetre).AlignBottom().LineHorizontal(0.4f).LineColor(Rule);
-            });
-        });
-    }
     // 300. 판권
     d.Page(pg =>
     {
         Setup(pg, true);
         pg.Content().AlignBottom().Column(col =>
         {
+            // 부크크 판권지 양식: 도서명·발행일·저자만 바꾼다. ISBN은 부크크가 채우므로 항목만 둔다
             col.Item().PaddingBottom(5, Unit.Millimetre).Text("오사카, 사흘").FontSize(13).Bold();
-            col.Item().PaddingBottom(4, Unit.Millimetre).Width(10, Unit.Millimetre).LineHorizontal(0.6f).LineColor(Ink);
             foreach (var (k, v) in new[] {
-                ("초판 1쇄", "2026년 12월"),
+                ("발행일", PubDate),
                 ("지은이", "이윤재"),
-                ("여행", "2026년 12월 12~14일, 오사카"),
-                ("글꼴", "본문 Noto Serif KR · Noto Serif JP, 표지 나눔명조"),
-                ("만든 곳", "부크크 (bookk.co.kr)") })
+                ("펴낸이", "한건희"),
+                ("펴낸곳", "주식회사 부크크"),
+                ("출판사등록", "2014.07.15.(제2014-16호)"),
+                ("주소", "서울특별시 금천구 가산디지털1로 119 SK트윈테크타워 A동 305호"),
+                ("전화", "1670-8316"),
+                ("이메일", "info@bookk.co.kr"),
+                ("ISBN", "") })
                 col.Item().PaddingBottom(1.2f, Unit.Millimetre).Row(r =>
                 {
                     r.ConstantItem(20, Unit.Millimetre).Text(k).FontSize(8.5f).FontColor(Gray);
-                    r.RelativeItem().Text(v).FontSize(8.5f);
+                    r.RelativeItem().Text(v.Length > 0 ? v : " ").FontSize(8.5f);
                 });
-            col.Item().PaddingTop(5, Unit.Millimetre).Text("ⓒ 이윤재, 2026").FontSize(8.5f);
-            col.Item().PaddingTop(1.5f, Unit.Millimetre).Text("이 책의 글과 사진은 저작권법의 보호를 받습니다. 저자의 허락 없이 옮겨 싣거나 복제할 수 없습니다.").FontSize(7.8f).FontColor(Gray).LineHeight(1.6f);
-            col.Item().PaddingTop(1.5f, Unit.Millimetre).Text("책 속 '알고 보니'의 내용은 2026년 12월을 기준으로 정리했습니다. 요금과 운영 정보는 바뀔 수 있습니다.").FontSize(7.8f).FontColor(Gray).LineHeight(1.6f);
+            col.Item().PaddingTop(1.2f, Unit.Millimetre).Text("www.bookk.co.kr").FontSize(8.5f);
+            col.Item().PaddingTop(5, Unit.Millimetre).Text("ⓒ 이윤재 2026").FontSize(8.5f);
+            col.Item().PaddingTop(1.5f, Unit.Millimetre).Text("본 책은 저작자의 지적 재산으로서 무단 전재와 복제를 금합니다.").FontSize(7.8f).FontColor(Gray).LineHeight(1.6f);
         });
     });
 });
 contentEnd = p;
 
 var outPath = Path.Combine(outDir, "오사카_사흘_내지_A5.pdf");
-// 장별로 따로 센 쪽수와 합친 쪽수가 어긋날 수 있어서, 정확히 300쪽이 될 때까지 노트 쪽 수를 고친다
-byte[] pdfBytes = MakeDoc().GeneratePdf();
-for (int tries = 0; tries < 3 && PdfPageCount(pdfBytes) != TargetPages; tries++)
-{
-    fix += TargetPages - PdfPageCount(pdfBytes);
-    pdfBytes = MakeDoc().GeneratePdf();
-}
+// 빈 쪽으로 채우지 않는다(부크크: 연속된 빈 쪽 불가). 300쪽이 아니면 원고를 늘리거나 줄여서 맞춘다
+byte[] pdfBytes = MakeDoc().WithSettings(HiRes).GeneratePdf();
 File.WriteAllBytes(outPath, pdfBytes);
 p = PdfPageCount(pdfBytes);
+if (p != TargetPages) Console.WriteLine($"!! {p}쪽: 목표 {TargetPages}쪽과 {TargetPages - p:+#;-#;0}쪽 차이");
 Console.WriteLine($"{outPath}\n쪽수 {p}  (장별 본문 {string.Join(", ", bodyPages)})");
 for (int i = 0; i < parsed.Count; i++) Console.WriteLine($"  {parsed[i].Number}장 {parsed[i].Label}: 사진 {plan[i].openerPage}쪽, 본문 {plan[i].startPage}쪽부터");
 
